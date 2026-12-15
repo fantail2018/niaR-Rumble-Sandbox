@@ -1,53 +1,10 @@
 import Phaser from "phaser";
-
-type HeroState = "FOLLOW" | "SEEK" | "ATTACK" | "RETURN" | "SUPPORT";
-type HeroRole = "melee" | "ranged" | "healer" | "mage";
-
-interface Enemy {
- x: number;
- y: number;
- hp: number;
- maxHp: number;
- expReward: number;
- alive: boolean;
- body: Phaser.GameObjects.Arc;
- label: Phaser.GameObjects.Text;
- hpBar: Phaser.GameObjects.Graphics;
- nextAttackAt: number;
-}
-
-interface Hero {
- name: string;
- emoji: string;
- role: HeroRole;
-
- baseDamage: number;
- baseDefense: number;
- baseMaxHp: number;
- baseHealPower: number;
-
- damage: number;
- defense: number;
- maxHp: number;
- hp: number;
- healPower: number;
-
- cardLevel: number;
- cardCount: number;
-
- attackRange: number;
- attackCooldown: number;
- moveSpeed: number;
-
- sprite: Phaser.GameObjects.Text;
- hpBar: Phaser.GameObjects.Graphics;
-
- state: HeroState;
- target: Enemy | null;
- nextAttackAt: number;
- respawnAt: number;
- alive: boolean;
-}
+import { HERO_DATA } from "./data/heroData";
+import { ENEMY_DATA } from "./data/enemyData";
+import type { Hero } from "./types/Hero";
+import type { Enemy } from "./types/Enemy";
+import { PlayerSystem } from "./systems/PlayerSystem";
+import { HeroGrowthSystem } from "./systems/HeroGrowthSystem";
 
 class ForestScene extends Phaser.Scene {
  private readonly worldWidth = 1400;
@@ -61,18 +18,14 @@ class ForestScene extends Phaser.Scene {
  private heroes: Hero[] = [];
  private enemies: Enemy[] = [];
 
- // Player progression
- private playerLevel = 1;
- private playerExp = 0;
- private playerExpToNext = 100;
-
  // Card system
  private drawTickets = 10;
  private cardPanelOpen = false;
  private cardPanelObjects: Phaser.GameObjects.GameObject[] = [];
  private lastCardResult = "Welcome! Draw your first hero card.";
 
- private lastDirection = new Phaser.Math.Vector2(0, 1);
+ private playerSystem!: PlayerSystem;
+ private heroGrowthSystem!: HeroGrowthSystem;
 
  // UI
  private statusText!: Phaser.GameObjects.Text;
@@ -108,6 +61,35 @@ class ForestScene extends Phaser.Scene {
      Phaser.Input.Keyboard.KeyCodes.C
    );
 
+
+   this.playerSystem = new PlayerSystem(
+     this,
+     this.player,
+     this.worldWidth,
+     this.worldHeight,
+     this.cursors,
+     this.keys,
+     this.playerLevelText,
+     this.playerExpText,
+     this.playerExpBar,
+     this.levelUpText,
+     () => this.heroGrowthSystem.recalculateAllHeroStats(),
+     (x, y, message, color) =>
+       this.showFloatingText(x, y, message, color)
+   );
+
+   this.heroGrowthSystem = new HeroGrowthSystem(
+     this.heroes,
+     () => this.playerSystem.level,
+     hero => this.updateHeroHealthBar(hero),
+     () => this.refreshHeroInfo(),
+     (x, y, message, color) =>
+       this.showFloatingText(x, y, message, color)
+   );
+
+   this.heroGrowthSystem.recalculateAllHeroStats();
+
+
    this.cameras.main.setBounds(
      0,
      0,
@@ -122,7 +104,7 @@ class ForestScene extends Phaser.Scene {
      0.08
    );
 
-   this.refreshPlayerUI();
+   this.playerSystem.refreshUI();
    this.refreshHeroInfo();
    this.refreshStatus();
  }
@@ -241,108 +223,12 @@ class ForestScene extends Phaser.Scene {
    this.player.setDepth(500);
  }
 
- private updatePlayer(dt: number) {
-   let dx = 0;
-   let dy = 0;
-
-   if (this.cursors.left.isDown || this.keys.A.isDown) dx -= 1;
-   if (this.cursors.right.isDown || this.keys.D.isDown) dx += 1;
-   if (this.cursors.up.isDown || this.keys.W.isDown) dy -= 1;
-   if (this.cursors.down.isDown || this.keys.S.isDown) dy += 1;
-
-   if (dx !== 0 || dy !== 0) {
-     const direction = new Phaser.Math.Vector2(dx, dy).normalize();
-
-     this.lastDirection.copy(direction);
-
-     this.player.x += direction.x * 220 * dt;
-     this.player.y += direction.y * 220 * dt;
-   }
-
-   this.player.x = Phaser.Math.Clamp(
-     this.player.x,
-     20,
-     this.worldWidth - 20
-   );
-
-   this.player.y = Phaser.Math.Clamp(
-     this.player.y,
-     20,
-     this.worldHeight - 20
-   );
-
-   this.player.setDepth(this.player.y + 5);
- }
-
  // ==========================================
  // HEROES
  // ==========================================
 
  private createHeroes() {
-   const heroData = [
-     {
-       name: "Sword",
-       emoji: "⚔️",
-       role: "melee" as HeroRole,
-       damage: 20,
-       defense: 2,
-       hp: 120,
-       healPower: 0,
-       range: 48,
-       cooldown: 850,
-       speed: 145
-     },
-     {
-       name: "Bow",
-       emoji: "🏹",
-       role: "ranged" as HeroRole,
-       damage: 15,
-       defense: 1,
-       hp: 90,
-       healPower: 0,
-       range: 190,
-       cooldown: 1100,
-       speed: 135
-     },
-     {
-       name: "Shield",
-       emoji: "👍",
-       role: "melee" as HeroRole,
-       damage: 12,
-       defense: 8,
-       hp: 220,
-       healPower: 0,
-       range: 48,
-       cooldown: 1250,
-       speed: 125
-     },
-     {
-       name: "Heart",
-       emoji: "💚",
-       role: "healer" as HeroRole,
-       damage: 0,
-       defense: 2,
-       hp: 110,
-       healPower: 22,
-       range: 180,
-       cooldown: 1500,
-       speed: 130
-     },
-     {
-       name: "Crystal",
-       emoji: "🧙🏻‍♂️",
-       role: "mage" as HeroRole,
-       damage: 24,
-       defense: 1,
-       hp: 85,
-       healPower: 0,
-       range: 180,
-       cooldown: 1600,
-       speed: 125
-     }
-   ];
-
-   heroData.forEach((data, index) => {
+   HERO_DATA.forEach((data, index) => {
      const sprite = this.add.text(
        this.player.x + (index - 2) * 35,
        this.player.y + 55,
@@ -393,94 +279,6 @@ class ForestScene extends Phaser.Scene {
      this.updateHeroHealthBar(hero);
    });
 
-   this.recalculateAllHeroStats();
- }
-
- // ==========================================
- // HERO GROWTH SYSTEM
- // ==========================================
-
- private recalculateAllHeroStats() {
-   for (const hero of this.heroes) {
-     this.recalculateHeroStats(hero);
-   }
-
-   this.refreshHeroInfo();
- }
-
- private recalculateHeroStats(hero: Hero) {
-   const oldMaxHp = hero.maxHp;
-   const oldHpRatio = oldMaxHp > 0 ? hero.hp / oldMaxHp : 1;
-
-   const playerLevelBonus = this.playerLevel - 1;
-   const cardLevelBonus = hero.cardLevel - 1;
-
-   const playerHpMultiplier =
-     1 + playerLevelBonus * 0.02;
-
-   const playerDamageMultiplier =
-     1 + playerLevelBonus * 0.025;
-
-   const playerHealMultiplier =
-     1 + playerLevelBonus * 0.02;
-
-   const cardHpMultiplier =
-     1 + cardLevelBonus * 0.07;
-
-   const cardDamageMultiplier =
-     1 + cardLevelBonus * 0.09;
-
-   const cardHealMultiplier =
-     1 + cardLevelBonus * 0.08;
-
-   hero.maxHp = Math.round(
-     hero.baseMaxHp *
-     playerHpMultiplier *
-     cardHpMultiplier
-   );
-
-   hero.damage = Math.round(
-     hero.baseDamage *
-     playerDamageMultiplier *
-     cardDamageMultiplier
-   );
-
-   hero.defense = Math.round(
-     hero.baseDefense +
-     playerLevelBonus * 0.25 +
-     cardLevelBonus * 0.5
-   );
-
-   hero.healPower = Math.round(
-     hero.baseHealPower *
-     playerHealMultiplier *
-     cardHealMultiplier
-   );
-
-   if (oldMaxHp > 0) {
-     hero.hp = Math.min(
-       hero.maxHp,
-       Math.round(hero.maxHp * oldHpRatio)
-     );
-   } else {
-     hero.hp = hero.maxHp;
-   }
-
-   this.updateHeroHealthBar(hero);
- }
-
- private setHeroCardLevel(hero: Hero, newLevel: number) {
-   hero.cardLevel = Math.max(1, Math.min(20, newLevel));
-
-   this.recalculateHeroStats(hero);
-   this.refreshHeroInfo();
-
-   this.showFloatingText(
-     hero.sprite.x,
-     hero.sprite.y - 45,
-     `${hero.name} Card Lv.${hero.cardLevel}`,
-     "#d7c1ff"
-   );
  }
 
  // ==========================================
@@ -550,7 +348,7 @@ class ForestScene extends Phaser.Scene {
 
    hero.cardCount -= required;
 
-   this.setHeroCardLevel(hero, hero.cardLevel + 1);
+   this.heroGrowthSystem.setHeroCardLevel(hero, hero.cardLevel + 1);
 
    this.lastCardResult =
      `${hero.name} upgraded to Card Lv.${hero.cardLevel}!`;
@@ -764,108 +562,6 @@ class ForestScene extends Phaser.Scene {
    );
  }
 
- // ==========================================
- // PLAYER EXP SYSTEM
- // ==========================================
-
- private gainPlayerExp(amount: number) {
-   if (amount <= 0) return;
-
-   this.playerExp += amount;
-
-   this.showFloatingText(
-     this.player.x,
-     this.player.y - 45,
-     `+${amount} EXP`,
-     "#a9e7ff"
-   );
-
-   while (this.playerExp >= this.playerExpToNext) {
-     this.playerExp -= this.playerExpToNext;
-     this.levelUpPlayer();
-   }
-
-   this.refreshPlayerUI();
- }
-
- private levelUpPlayer() {
-   this.playerLevel++;
-
-   this.playerExpToNext = Math.round(
-     100 + (this.playerLevel - 1) * 50
-   );
-
-   this.recalculateAllHeroStats();
-
-   this.levelUpText.setText(
-     `LEVEL UP!\nPLAYER Lv.${this.playerLevel}`
-   );
-
-   this.levelUpText.setVisible(true);
-   this.levelUpText.setAlpha(1);
-   this.levelUpText.setScale(0.8);
-
-   this.tweens.add({
-     targets: this.levelUpText,
-     scale: 1,
-     alpha: 0,
-     duration: 1800,
-     ease: "Cubic.Out",
-     onComplete: () => {
-       this.levelUpText.setVisible(false);
-       this.levelUpText.setAlpha(1);
-       this.levelUpText.setScale(1);
-     }
-   });
-
-   this.showFloatingText(
-     this.player.x,
-     this.player.y - 65,
-     "PLAYER LEVEL UP!",
-     "#fff29a"
-   );
-
-   this.refreshPlayerUI();
- }
-
- private refreshPlayerUI() {
-   this.playerLevelText.setText(
-     `PLAYER LEVEL  ${this.playerLevel}`
-   );
-
-   this.playerExpText.setText(
-     `EXP  ${this.playerExp} / ${this.playerExpToNext}`
-   );
-
-   this.playerExpBar.clear();
-
-   const barWidth = 230;
-
-   const ratio = Phaser.Math.Clamp(
-     this.playerExp / this.playerExpToNext,
-     0,
-     1
-   );
-
-   this.playerExpBar.fillStyle(0x27372b, 0.9);
-   this.playerExpBar.fillRoundedRect(
-     18,
-     88,
-     barWidth,
-     9,
-     4
-   );
-
-   this.playerExpBar.fillStyle(0x76d9ff);
-   this.playerExpBar.fillRoundedRect(
-     18,
-     88,
-     barWidth * ratio,
-     9,
-     4
-   );
- }
-
  private refreshHeroInfo() {
    if (!this.heroInfoText) return;
 
@@ -899,8 +595,9 @@ class ForestScene extends Phaser.Scene {
  // ==========================================
 
  private createEnemies() {
-   this.createEnemy(730, 420, 180, 60);
-   this.createEnemy(1030, 610, 240, 90);
+   for (const data of ENEMY_DATA) {
+     this.createEnemy(data.x, data.y, data.hp, data.expReward);
+   }
  }
 
  private createEnemy(
@@ -1112,7 +809,7 @@ class ForestScene extends Phaser.Scene {
      this.toggleCardPanel();
    }
 
-   this.updatePlayer(dt);
+   this.playerSystem.update(dt);
    this.updateHeroes(dt);
    this.updateEnemies(dt);
 
@@ -1348,15 +1045,15 @@ class ForestScene extends Phaser.Scene {
 
  private getFormationPosition(index: number) {
    const perpendicular = new Phaser.Math.Vector2(
-     -this.lastDirection.y,
-     this.lastDirection.x
+     -this.playerSystem.lastDirection.y,
+     this.playerSystem.lastDirection.x
    );
 
    const rowOffset = (index - 2) * 38;
 
    const behind = new Phaser.Math.Vector2(
-     -this.lastDirection.x * 75,
-     -this.lastDirection.y * 75
+     -this.playerSystem.lastDirection.x * 75,
+     -this.playerSystem.lastDirection.y * 75
    );
 
    return {
@@ -1534,7 +1231,7 @@ class ForestScene extends Phaser.Scene {
          (target.sprite.y - enemy.y) / distance
        ) * step;
      } else if (this.time.now >= enemy.nextAttackAt) {
-       this.attackHero(enemy, target);
+       this.attackHero(target);
 
        enemy.nextAttackAt = this.time.now + 1400;
      }
@@ -1594,7 +1291,7 @@ class ForestScene extends Phaser.Scene {
    return nearest;
  }
 
- private attackHero(_enemy: Enemy, hero: Hero) {
+ private attackHero(hero: Hero) {
    if (!hero.alive) return;
 
    const rawDamage = 16;
@@ -1708,7 +1405,7 @@ class ForestScene extends Phaser.Scene {
    enemy.label.setText("💀");
 
    // EXP belongs to the player.
-   this.gainPlayerExp(enemy.expReward);
+   this.playerSystem.gainExp(enemy.expReward);
 
    // Each defeated enemy grants one draw ticket.
    this.drawTickets += 1;
